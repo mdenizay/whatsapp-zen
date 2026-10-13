@@ -30,6 +30,9 @@ if [[ "$SIGNATURE" == *"Authority=Developer ID Application"* ]]; then
         NOTARIZED=yes
     fi
 fi
+# Stapling registers the build with Launch Services again; only the copy in
+# /Applications should show up in Spotlight and Launchpad.
+/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -u "$ROOT/dist/WhatsApp Zen.app" 2>/dev/null || true
 echo "Notarized: $NOTARIZED"
 if [ "$NOTARIZED" != yes ]; then
     echo "Refusing to publish a build Gatekeeper would block." >&2
