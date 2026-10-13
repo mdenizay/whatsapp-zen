@@ -251,7 +251,7 @@ impl Db {
                             COALESCE(m.sender,''), COALESCE(m.deleted,0), COALESCE(m.file_name,''),
                             CASE WHEN c.unread>0 THEN (SELECT COUNT(*) FROM messages u WHERE u.chat=c.jid AND u.unread=1 AND u.mentions_me=1) ELSE 0 END
                      FROM chats c LEFT JOIN messages m ON m.chat=c.jid
-                          AND m.id=(SELECT id FROM messages WHERE chat=c.jid ORDER BY ts DESC, id DESC LIMIT 1)
+                          AND m.id=(SELECT id FROM messages WHERE chat=c.jid AND type!='system' ORDER BY ts DESC, id DESC LIMIT 1)
                      WHERE c.last_ts>0 ORDER BY c.pinned DESC, c.last_ts DESC LIMIT 600",
                 )
                 .expect("chats query");

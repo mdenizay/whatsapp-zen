@@ -722,7 +722,7 @@ impl Account {
             jid(contact)?.to_non_ad().to_string()
         } else {
             let client = self.client()?;
-            let digits: String = phone.chars().filter(char::is_ascii_digit).collect();
+            let digits = self.international(phone);
             if digits.len() < 7 {
                 return Err("Invalid phone number".into());
             }
@@ -735,6 +735,26 @@ impl Account {
         self.db.write(|w| w.touch_chat(&chat, now()));
         self.send(json!({"type": "chats"}));
         Ok(Value::String(chat))
+    }
+
+    /// A typed phone number with its country code: "00…" loses the zeros,
+    /// and a national "0…" number takes the user's own country code.
+    fn international(&self, typed: &str) -> String {
+        let digits: String = typed.chars().filter(char::is_ascii_digit).collect();
+        if typed.trim_start().starts_with('+') {
+            return digits;
+        }
+        if let Some(rest) = digits.strip_prefix("00") {
+            return rest.to_string();
+        }
+        let Some(national) = digits.strip_prefix('0') else { return digits };
+        // The user's own number has the same national length, so what is left
+        // in front of it is the country code.
+        let me: String = self.me().split('@').next().unwrap_or("").to_string();
+        match me.len().checked_sub(national.len()) {
+            Some(cc) if (1..=3).contains(&cc) => format!("{}{national}", &me[..cc]),
+            _ => digits,
+        }
     }
 
     /// Sends a recording as a voice message. The UI records Opus in a CAF
@@ -1087,7 +1107,15 @@ impl Account {
                 self.send(json!({"type": "avatar", "jid": who}));
             }
             Event::ContactUpdate(update) => {
-                let who = self.pn(&update.jid).await;
+                // Newer phones file contacts under the hidden id and give the number alongside.
+                let number = update.action.pn_jid.as_deref().and_then(|pn| pn.parse::<Jid>().ok()).filter(|pn| !pn.is_lid());
+                if let Some(pn) = &number {
+                    self.learn_hidden_ids(std::iter::once((&update.jid, Some(pn))));
+                }
+                let who = match &number {
+                    Some(pn) => pn.to_non_ad().to_string(),
+                    None => self.pn(&update.jid).await,
+                };
                 let name = update.action.full_name.clone().or_else(|| update.action.first_name.clone()).unwrap_or_default();
                 if !name.is_empty() {
                     self.db.write(|w| w.exec("INSERT INTO contacts(jid,name) VALUES(?1,?2) ON CONFLICT(jid) DO UPDATE SET name=excluded.name", &[&who, &name]));
@@ -1223,14 +1251,19 @@ impl Account {
                     None => String::new(),
                 };
                 let mut names = Vec::new();
+                let mut involves_me = false;
                 if let Action::Add { participants, .. } | Action::Remove { participants, .. } | Action::Promote { participants } | Action::Demote { participants } = &update.action {
                     for p in participants {
                         let id = match &p.phone_number {
                             Some(pn) => pn.to_non_ad().to_string(),
                             None => self.pn(&p.jid).await,
                         };
+                        involves_me |= id == me;
                         names.push(if id == me { crate::i18n::t("You") } else { self.db.name_of(&id) });
                     }
+                }
+                if matches!(update.action, Action::Add { .. } | Action::Remove { .. }) {
+                    self.group_sizes.lock().unwrap().remove(&chat);
                 }
                 let who = names.join(", ");
                 let alone = actor.is_empty() || (names.len() == 1 && who == actor);
@@ -1251,9 +1284,11 @@ impl Account {
                     // Shown in the chat as a line of its own, like on the phone.
                     let id = format!("sys-{}-{}", update.notification_id.clone().unwrap_or_else(|| at.to_string()), update.action_index);
                     let row = NewMessage { chat: chat.clone(), id, ts: at, kind: "system".into(), text: line, status: status::READ, ..Default::default() };
+                    // Others coming and going does not move the chat up the list; being added does.
+                    let bump = involves_me && matches!(update.action, Action::Add { .. });
                     self.db.write(|w| {
                         w.insert_message(&row);
-                        w.touch_chat(&chat, at);
+                        w.touch_chat(&chat, if bump { at } else { 0 });
                     });
                     self.send(json!({"type": "messages", "chat": chat}));
                 }

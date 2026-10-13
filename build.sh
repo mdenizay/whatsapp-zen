@@ -59,4 +59,8 @@ if [ -n "$IDENTITY" ]; then
 else
     codesign --force --sign - "$APP"
 fi
+# The build is not an installed app: keep it out of Spotlight, Launchpad and
+# "Open With", so only the copy in /Applications shows up there.
+touch "$ROOT/dist/.metadata_never_index"
+/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -u "$APP" 2>/dev/null || true
 echo "==> $APP"

@@ -76,6 +76,8 @@ pub struct Account {
     pub(crate) calls: Mutex<std::collections::HashMap<String, (Jid, Jid)>>,
     /// The user's own read receipts are off.
     pub(crate) hide_read: std::sync::atomic::AtomicBool,
+    /// How many members each group has, for the group's ticks.
+    pub(crate) group_sizes: Mutex<std::collections::HashMap<String, usize>>,
     /// Messages whose media is being fetched right now.
     downloading: Mutex<std::collections::HashSet<String>>,
     /// The call in progress.
@@ -145,6 +147,7 @@ impl Account {
             history_asked: Mutex::new(Default::default()),
             calls: Mutex::new(Default::default()),
             hide_read: std::sync::atomic::AtomicBool::new(false),
+            group_sizes: Mutex::new(Default::default()),
             downloading: Mutex::new(Default::default()),
             call: Mutex::new(None),
             screen,
@@ -613,6 +616,39 @@ impl Account {
         plain.to_string()
     }
 
+    /// Moves the ticks of the user's messages in a group as far as every
+    /// other member has got: delivered to all, then read by all.
+    async fn group_ticks(&self, group: &Jid, chat: &str, ids: &[impl AsRef<str>]) -> usize {
+        let Some(size) = self.group_size(group).await else { return 0 };
+        let others = size.saturating_sub(1).max(1) as i64;
+        let mut changed = 0;
+        for id in ids {
+            let id = id.as_ref();
+            let reached = |kind: i32| self.db.count("SELECT COUNT(*) FROM receipts WHERE chat=?1 AND msg_id=?2 AND kind>=?3", &[&chat, &id, &kind]) >= others;
+            let to = if reached(status::READ) {
+                status::READ
+            } else if reached(status::DELIVERED) {
+                status::DELIVERED
+            } else {
+                continue;
+            };
+            changed += self.db.write(|w| w.exec("UPDATE messages SET status=?3 WHERE chat=?1 AND id=?2 AND from_me=1 AND status>=0 AND status<?3", &[&chat, &id, &to]));
+        }
+        changed
+    }
+
+    /// A group's member count, asked once and kept until the members change.
+    pub(crate) async fn group_size(&self, group: &Jid) -> Option<usize> {
+        let key = group.to_non_ad().to_string();
+        if let Some(&size) = self.group_sizes.lock().unwrap().get(&key) {
+            return Some(size);
+        }
+        let client = self.client().ok()?;
+        let size = client.groups().get_metadata(group).await.ok()?.participants.len();
+        self.group_sizes.lock().unwrap().insert(key, size);
+        Some(size)
+    }
+
     pub(crate) async fn pn_str(&self, jid: &str) -> String {
         if !jid.ends_with("@lid") {
             return jid.to_string();
@@ -829,9 +865,14 @@ impl Account {
                              ON CONFLICT(chat,msg_id,jid) DO UPDATE SET kind=MAX(kind, excluded.kind), ts=CASE WHEN excluded.kind>kind THEN excluded.ts ELSE ts END",
                             &[&chat, &id, &who, &kind, &at],
                         );
+                        if chat.ends_with("@g.us") {
+                            return n;
+                        }
                         n + w.exec("UPDATE messages SET status=?3 WHERE chat=?1 AND id=?2 AND from_me=1 AND status>=0 AND status<?3", &[&chat, &id, &to])
                     })
                 });
+                // In a group the ticks go grey, then blue, only once every other member is there.
+                let changed = if chat.ends_with("@g.us") { self.group_ticks(&receipt.source.chat, &chat, &receipt.message_ids).await } else { changed };
                 // Every device of every recipient sends its own receipt; most change nothing.
                 if changed > 0 {
                     self.changed(&chat);

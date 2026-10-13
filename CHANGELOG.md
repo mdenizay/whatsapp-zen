@@ -2,6 +2,13 @@
 
 The section for the running version is shown in the app after an update.
 
+## 1.1.1
+
+- Groups: the ticks turn grey, then blue, only once every member has received or read the message, as on the phone (Message Info still shows each person)
+- Group events (someone joined, left, was added or removed) no longer move the chat to the top of the list or stand in for its last message; being added to a group still does
+- New Chat: a number typed the national way ("0532…") gets your country code, and "00…" works too; contacts saved on the phone after linking appear in the list
+- Only the installed copy of the app appears in Spotlight and Launchpad
+
 ## 1.1.0
 
 - Mentions: "@Name" is shown in colour in messages and opens that person's chat on click; while typing, ↑↓ pick a suggestion and ⇥ or ↩ insert it, and the suggestions show the number too; the chat list marks chats where you were mentioned with an @ badge
