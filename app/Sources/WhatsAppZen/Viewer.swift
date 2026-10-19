@@ -54,7 +54,7 @@ struct MediaViewer: View {
 
     @ViewBuilder private var content: some View {
         if let player {
-            VideoPlayer(player: player).padding(.vertical, 56).padding(.horizontal, 70)
+            PlayerView(player: player).padding(.vertical, 56).padding(.horizontal, 70)
         } else if let image {
             Image(nsImage: image).resizable().scaledToFit()
                 .scaleEffect(zoom)
@@ -196,5 +196,23 @@ extension AppStore {
             return
         }
         viewer = ViewerState(items: media, index: index)
+    }
+}
+
+/// AppKit's player view. SwiftUI's `VideoPlayer` aborts while its AVKit
+/// overlay sets itself up on macOS 27, so the viewer hosts this instead.
+struct PlayerView: NSViewRepresentable {
+    let player: AVPlayer
+
+    func makeNSView(context: Context) -> AVPlayerView {
+        let view = AVPlayerView()
+        view.controlsStyle = .floating
+        view.videoGravity = .resizeAspect
+        view.player = player
+        return view
+    }
+
+    func updateNSView(_ view: AVPlayerView, context: Context) {
+        if view.player !== player { view.player = player }
     }
 }
